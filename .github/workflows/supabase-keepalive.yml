@@ -1,10 +1,13 @@
 name: Supabase keep-alive
 
-# Free-tier Supabase projects pause after ~7 days without activity.
-# This pings the REST API every 3 days so the live site stays up.
+# Free-tier Supabase projects pause when they don't get "sufficient user
+# database activity" over a week. Supabase says a few requests a day is
+# typically enough, so one request every 3 days was too thin.
+# This runs twice a day and reads a few tables each time.
+# Odd minutes avoid the top-of-hour rush when GitHub delays or drops runs.
 on:
   schedule:
-    - cron: "0 12 */3 * *" # 12:00 UTC every 3rd day
+    - cron: "17 5,17 * * *" # 05:17 and 17:17 UTC every day
   workflow_dispatch:
 
 jobs:
@@ -12,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Query one row from recipes
+      - name: Read a few rows from Supabase
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -21,11 +24,13 @@ jobs:
             echo "::error::SUPABASE_URL and SUPABASE_ANON_KEY repository secrets must be set"
             exit 1
           fi
-          url="${SUPABASE_URL%/}/rest/v1/recipes?select=id&limit=1"
-          curl --fail-with-body --silent --show-error \
-            --retry 3 --retry-delay 10 --max-time 30 \
-            -H "apikey: $SUPABASE_ANON_KEY" \
-            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
-            "$url"
-          echo
+          base="${SUPABASE_URL%/}/rest/v1"
+          for table in recipes ingredients instructions; do
+            echo "Querying $table"
+            curl --fail-with-body --silent --show-error \
+              --retry 3 --retry-delay 10 --max-time 30 \
+              -H "apikey: $SUPABASE_ANON_KEY" \
+              -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+              "$base/$table?select=*&limit=5" > /dev/null
+          done
           echo "Supabase responded OK"
